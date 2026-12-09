@@ -64,7 +64,7 @@ public final class StallingProxy implements AutoCloseable {
     }
 
     private void handleClient(Socket client) {
-        boolean commandStalled = false;
+        var commandStalled = false;
         try (client; var backend = new Socket(backendHost, backendPort)) {
             var backendToClient = new Thread(() -> pipe(backend, client), "redis-stalling-proxy-b2c");
             backendToClient.setDaemon(true);
