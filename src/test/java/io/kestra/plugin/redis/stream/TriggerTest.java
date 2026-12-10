@@ -137,7 +137,7 @@ class TriggerTest {
             assertThat(
                 fixture.owners(FLOW_KEYS.getFirst(), GROUP), is(
                     Map.of(
-                        entryIds.get(0), CONSUMER, entryIds.get(1), CONSUMER, entryIds.get(2), CONSUMER
+                        entryIds.getFirst(), CONSUMER, entryIds.get(1), CONSUMER, entryIds.get(2), CONSUMER
                     )
                 )
             );
