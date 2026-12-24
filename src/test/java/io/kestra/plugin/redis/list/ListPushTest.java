@@ -7,6 +7,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -279,6 +280,94 @@ class ListPushTest {
 
         assertThat(runOutput.getCount(), is(1));
         assertThat(lrange(key), is(List.of("[\"nested\",\"rendered\",3,true,{\"k\":\"rendered\"}]")));
+    }
+
+    @Test
+    void testListPushJsonStringItemsRenderedOnce() throws Exception {
+        RunContext runContext = runContextFactory.of(Map.of("value", "{{ 7 * 7 }}"));
+        String key = "jsonStringOnce_" + IdUtils.create();
+
+        ListPush task = ListPush.builder()
+            .url(Property.ofValue(REDIS_URI))
+            .key(Property.ofValue(key))
+            .serdeType(Property.ofValue(SerdeType.JSON))
+            .from("[{\"id\": \"{{ value }}\", \"count\": 3, \"nested\": {\"tags\": [\"{{ value }}\"]}}]")
+            .build();
+
+        task.run(runContext);
+
+        assertThat(lrange(key), is(List.of("{\"id\":\"{{ 7 * 7 }}\",\"count\":3,\"nested\":{\"tags\":[\"{{ 7 * 7 }}\"]}}")));
+    }
+
+    @Test
+    void testListPushKeepsJsonListFromDataAsText() throws Exception {
+        RunContext runContext = runContextFactory.of(Map.of("items", "[\"{{ 7 * 7 }}\"]"));
+        String key = "jsonDataOnce_" + IdUtils.create();
+
+        ListPush task = ListPush.builder()
+            .url(Property.ofValue(REDIS_URI))
+            .key(Property.ofValue(key))
+            .from("{{ items }}")
+            .build();
+
+        task.run(runContext);
+
+        assertThat(lrange(key), is(List.of("{{ 7 * 7 }}")));
+    }
+
+    @Test
+    void testListPushRendersUriOnce() throws Exception {
+        URI uri = createTestFile();
+        RunContext runContext = runContextFactory.of(Map.of("source", "{{ target }}", "target", uri.toString()));
+        String key = "uriOnce_" + IdUtils.create();
+
+        ListPush task = ListPush.builder()
+            .url(Property.ofValue(REDIS_URI))
+            .key(Property.ofValue(key))
+            .from("{{ source }}")
+            .build();
+
+        // the rendered value is "{{ target }}", which is not a URI and must not be resolved further
+        assertThrows(URISyntaxException.class, () -> task.run(runContext));
+        assertThat(lrange(key), is(List.of()));
+    }
+
+    @Test
+    void testListPushKeepsFileRecordsAsText() throws Exception {
+        RunContext runContext = runContextFactory.of(Map.of());
+        String key = "fileRecords_" + IdUtils.create();
+
+        File tempFile = runContext.workingDir().createTempFile(".ion").toFile();
+        try (OutputStream output = new FileOutputStream(tempFile)) {
+            FileSerde.write(output, "{{ 7 * 7 }}");
+        }
+        URI uri = storageInterface.put(TenantService.MAIN_TENANT, null, URI.create("/" + IdUtils.create() + ".ion"), new FileInputStream(tempFile));
+
+        ListPush task = ListPush.builder()
+            .url(Property.ofValue(REDIS_URI))
+            .key(Property.ofValue(key))
+            .from(uri.toString())
+            .build();
+
+        task.run(runContext);
+
+        assertThat(lrange(key), is(List.of("{{ 7 * 7 }}")));
+    }
+
+    @Test
+    void testListPushRendersInlineItemsOnce() throws Exception {
+        RunContext runContext = runContextFactory.of(Map.of("value", "{{ 7 * 7 }}"));
+        String key = "inlineOnce_" + IdUtils.create();
+
+        ListPush task = ListPush.builder()
+            .url(Property.ofValue(REDIS_URI))
+            .key(Property.ofValue(key))
+            .from(List.of("{{ value }}", Map.of("k", "{{ value }}")))
+            .build();
+
+        task.run(runContext);
+
+        assertThat(lrange(key), is(List.of("{k={{ 7 * 7 }}}", "{{ 7 * 7 }}")));
     }
 
     private List<String> lrange(String key) {
