@@ -80,7 +80,7 @@ public class ListPush extends AbstractRedisConnection implements RunnableTask<Li
     @PluginProperty(dynamic = true, group = "main")
     @Schema(
         title = "Values to push",
-        description = "String or list; a string may be parsed as JSON array or treated as a storage URI.",
+        description = "String or list; a string is rendered once, then read as a JSON array or a storage URI. Items of an inline list are each rendered once. Parsed JSON items and file records are pushed as they are.",
         anyOf = { String.class, List.class }
     )
     @NotNull
@@ -111,8 +111,11 @@ public class ListPush extends AbstractRedisConnection implements RunnableTask<Li
             Integer count;
 
             Object from = null;
+            // A string is rendered as a whole, so neither its parsed items nor the URI are rendered again
+            var renderItems = true;
             if (this.from instanceof String fromString) {
                 String renderedFrom = runContext.render(fromString);
+                renderItems = false;
                 try {
                     from = JacksonMapper.ofJson().readValue(renderedFrom, List.class);
                 } catch (Exception e) {
@@ -123,24 +126,17 @@ public class ListPush extends AbstractRedisConnection implements RunnableTask<Li
             }
 
             if (from instanceof String fromUrl) {
-                URI fromURI = new URI(runContext.render(fromUrl));
+                URI fromURI = new URI(fromUrl);
                 try (var inputStream = new BufferedInputStream(runContext.storage().getFile(fromURI), FileSerde.BUFFER_SIZE)) {
                     Flux<Object> flowable = FileSerde.readAll(inputStream);
                     Flux<Integer> resultFlowable = this.buildFlowable(flowable, runContext, factory);
                     count = resultFlowable.reduce(Integer::sum).blockOptional().orElse(0);
                 }
             } else if (from instanceof List<?> fromList) {
-                Flux<Object> flowable = Flux.create(objectFluxSink ->
-                {
-                    for (Object o : fromList) {
-                        try {
-                            objectFluxSink.next(ItemRenderer.render(runContext, o));
-                        } catch (Exception e) {
-                            objectFluxSink.error(e);
-                        }
-                    }
-                    objectFluxSink.complete();
-                });
+                Flux<Object> flowable = Flux.fromIterable(fromList);
+                if (renderItems) {
+                    flowable = flowable.map(throwFunction(o -> ItemRenderer.render(runContext, o)));
+                }
                 Flux<Integer> resultFlowable = this.buildFlowable(flowable, runContext, factory);
                 count = resultFlowable.reduce(Integer::sum).blockOptional().orElse(0);
             } else {
